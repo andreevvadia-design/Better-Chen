@@ -338,6 +338,18 @@ end)()
 
 local localization = qLocalization.new({
 	en = {
+		up_title = "Updates",
+		up_auto = "Auto-update from GitHub",
+		up_now = "Check and install",
+		up_manual = "Update manually",
+		up_error = "File check failed",
+		up_restore = "Restore .bak",
+		up_done = "Reload Lua",
+		up_off = "Disabled",
+		up_network = "GitHub unavailable",
+		up_checking = "Checking...",
+		up_current = "Up to date",
+		up_wait = "Install after match",
 		ca_native = "Chen combo",
 		ca_heal = "Hand of God and HUD",
 		ca_use = "Item usage",
@@ -376,6 +388,18 @@ local localization = qLocalization.new({
 		ca_best = "Only S tier", ca_lang = "en", ca_anc = "Farm ancients",
 	},
 	ru = {
+		up_title = "Обновления",
+		up_auto = "Автообновление с GitHub",
+		up_now = "Проверить и установить",
+		up_manual = "Обнови вручную",
+		up_error = "Ошибка проверки файла",
+		up_restore = "Восстанови файл .bak",
+		up_done = "Перезагрузи Lua",
+		up_off = "Отключено",
+		up_network = "GitHub недоступен",
+		up_checking = "Проверка...",
+		up_current = "Актуальная версия",
+		up_wait = "Установка вне матча",
 		ca_native = "Комбо Chen",
 		ca_heal = "Hand of God и интерфейс",
 		ca_use = "Использование",
@@ -661,6 +685,137 @@ local spells = {
 	ogre_seal_flop = {"area", 200},
 }
 local script = {}
+do
+local VERSION = "v1.1.0"
+local function sha256(data)
+	local k = {
+		0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+		0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+		0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+		0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+		0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+		0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+		0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+		0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
+	}
+	local mask = 0xffffffff
+	local function rot(x,n) return ((x>>n)|(x<<(32-n))) & mask end
+	local state = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19}
+	data=data.."\128"..string.rep("\0",(55-#data)%64)..string.pack(">I8",#data*8)
+	local w={}
+	for off=1,#data,64 do
+		for i=1,16 do w[i]=string.unpack(">I4",data,off+4*(i-1)) end
+		for i=17,64 do
+			local x,y=w[i-15],w[i-2]
+			w[i]=(w[i-16]+(rot(x,7)~rot(x,18)~(x>>3))+w[i-7]+(rot(y,17)~rot(y,19)~(y>>10)))&mask
+		end
+		local a,b,c,d,e,f,g,h=table.unpack(state)
+		for i=1,64 do
+			local t=h+(rot(e,6)~rot(e,11)~rot(e,25))+((e&f)~((~e)&g))+k[i]+w[i]
+			local u=(rot(a,2)~rot(a,13)~rot(a,22))+((a&b)~(b&c)~(c&a))
+			h,g,f,e,d,c,b,a=g,f,e,(d+t)&mask,c,b,a,(t+u)&mask
+		end
+		for i,v in ipairs({a,b,c,d,e,f,g,h}) do state[i]=(state[i]+v)&mask end
+	end
+	for i,v in ipairs(state) do state[i]=string.format("%08x",v) end
+	return table.concat(state)
+end
+
+local function newer(tag)
+	local function number(v)
+		local a,b,c=v:match("^v(%d+)%.(%d+)%.(%d+)$")
+		if not a or #a>4 or #b>4 or #c>4 then return -1 end
+		return tonumber(a)*100000000+tonumber(b)*10000+tonumber(c)
+	end
+	return number(tag)>number(VERSION)
+end
+
+local function install(data)
+	if not io or not io.open or not os or not os.rename or not os.remove then return "up_manual" end
+	local path=Engine.GetCheatDirectory().."/scripts/chen_army.lua"
+	local function read(file)
+		local f=io.open(file,"rb")
+		if not f then return nil end
+		local s=f:read("a")
+		f:close()
+		return s
+	end
+	local old=read(path)
+	if not old or not old:find('local VERSION = "'..VERSION..'"',1,true) then return "up_manual" end
+	local temp,backup=path..".new",path..".bak"
+	local f=io.open(temp,"wb")
+	if not f then return "up_manual" end
+	local wrote=f:write(data)
+	local closed=f:close()
+	if not wrote or not closed or read(temp)~=data then os.remove(temp) return "up_error" end
+	if read(backup) and not os.remove(backup) then os.remove(temp) return "up_manual" end
+	if not os.rename(path,backup) then os.remove(temp) return "up_manual" end
+	if not os.rename(temp,path) then
+		if not os.rename(backup,path) then return "up_restore" end
+		os.remove(temp)
+		return "up_manual"
+	end
+	return "up_done"
+end
+local update_group=army_page:Create("up_title",Enum.GroupSide.Right)
+local automatic=update_group:Switch("up_auto",true)
+local title="Better Chen  "..VERSION
+local status=update_group:Label(title)
+local pending,busy,manual,ready
+local function report(key)
+	status:Name("Better Chen  "..VERSION.."  |  "..L(key))
+end
+local function finish(key)
+	busy,pending=false,nil
+	ready=key=="up_done" or key=="up_restore"
+	report(key)
+end
+local function request(url,callback)
+	local sent=HTTP.Request("GET",url,{headers={["User-Agent"]="Better-Chen-Updater",["Accept"]="application/vnd.github+json"}},function(res)
+		if not manual and not automatic:Get() then finish("up_off") return end
+		if not res or tonumber(res.code)~=200 or type(res.response)~="string" then finish("up_network") return end
+		callback(res.response)
+	end)
+	if not sent then finish("up_network") end
+end
+local function check(user)
+	if busy or ready or not (user or automatic:Get()) then return end
+	if not HTTP or not HTTP.Request then report("up_manual") return end
+	busy,manual=true,user
+	report("up_checking")
+	request("https://api.github.com/repos/andreevvadia-design/Better-Chen/releases/latest",function(body)
+		local tag=body:match('"tag_name"%s*:%s*"(v%d+%.%d+%.%d+)"')
+		if not tag then finish("up_error") return end
+		if not newer(tag) then finish("up_current") return end
+		local url="https://github.com/andreevvadia-design/Better-Chen/releases/download/"..tag.."/chen_army.lua"
+		local start=body:find('"name"%s*:%s*"chen_army%.lua"')
+		local asset,source
+		if start then asset,source=body:sub(start):match('^(.-)"browser_download_url"%s*:%s*"([^"]+)"') end
+		local digest=asset and asset:match('"digest"%s*:%s*"sha256:(%x+)"')
+		local size=asset and tonumber(asset:match('"size"%s*:%s*(%d+)'))
+		if not digest or #digest~=64 or not size or size>1048576 or source~=url then finish("up_error") return end
+		request(url,function(data)
+			if #data~=size or not data:find('local VERSION = "'..tag..'"',1,true) or not data:match("return script%s*$") then finish("up_error") return end
+			pending={data=data,digest=digest}
+			report("up_wait")
+		end)
+	end)
+end
+update_group:Button("up_now",function() check(true) end)
+function script.OnScriptsLoaded()
+	check(false)
+end
+function script.OnUpdateEx()
+	if not pending or Engine.IsInGame() then return end
+	if not manual and not automatic:Get() then finish("up_off") return end
+	local data=pending.data
+	if not string.pack or not string.unpack then finish("up_manual") return end
+	if sha256(data)~=pending.digest then finish("up_error") return end
+	if load and not load(data,"chen_army.lua","t",{}) then finish("up_error") return end
+	finish(install(data))
+end
+
+end
 local labels, orders, visited = {}, {}, {}
 local next_tick, lock, last_time = 0, 0, 0
 local routes,camps,blocked = {},{},{}
